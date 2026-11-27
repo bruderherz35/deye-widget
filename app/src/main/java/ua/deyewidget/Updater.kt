@@ -1,0 +1,200 @@
+package ua.deyewidget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.widget.RemoteViews
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+object Updater {
+    const val ACTION_REFRESH = "ua.deyewidget.REFRESH"
+    private const val TOKEN_MAX_AGE = 30L * 24 * 3600 * 1000
+
+    fun prefs(ctx: Context): SharedPreferences =
+        ctx.getSharedPreferences("deye", Context.MODE_PRIVATE)
+
+    fun cached(ctx: Context): Snapshot = Snapshot.fromJson(prefs(ctx).getString("snap", null))
+
+    fun save(ctx: Context, s: Snapshot) {
+        prefs(ctx).edit().putString("snap", s.toJson().toString()).apply()
+    }
+
+    fun pushToWidgets(ctx: Context, s: Snapshot, refreshing: Boolean = false) {
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val ids = mgr.getAppWidgetIds(ComponentName(ctx, DeyeWidgetProvider::class.java))
+        if (ids.isEmpty()) return
+        val rv = RemoteViews(ctx.packageName, R.layout.widget)
+        rv.setImageViewBitmap(R.id.img, WidgetRenderer.render(s, refreshing))
+        val intent = Intent(ctx, DeyeWidgetProvider::class.java).setAction(ACTION_REFRESH)
+        val pi = PendingIntent.getBroadcast(
+            ctx, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        rv.setOnClickPendingIntent(R.id.root, pi)
+        mgr.updateAppWidget(ids, rv)
+    }
+
+    private fun netConstraints() =
+        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+    fun schedulePeriodic(ctx: Context) {
+        val req = PeriodicWorkRequestBuilder<UpdateWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(netConstraints())
+            .build()
+        WorkManager.getInstance(ctx)
+            .enqueueUniquePeriodicWork("deye_periodic", ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+
+    fun refreshNow(ctx: Context) {
+        val req = OneTimeWorkRequestBuilder<UpdateWorker>().setConstraints(netConstraints()).build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("deye_now", ExistingWorkPolicy.REPLACE, req)
+    }
+
+    fun cancel(ctx: Context) {
+        WorkManager.getInstance(ctx).cancelUniqueWork("deye_periodic")
+    }
+
+    /** Blocking: fetches fresh data from Deye Cloud. Never throws. */
+    fun fetch(ctx: Context): Snapshot {
+        val pr = prefs(ctx)
+        val old = cached(ctx)
+        val now = System.currentTimeMillis()
+        if (pr.getString("appId", "").isNullOrEmpty() || pr.getString("pwHash", "").isNullOrEmpty()) {
+            return old.copy(error = "Відкрийте додаток і введіть ключі", fetchTime = now)
+        }
+        return try {
+            doFetch(pr, false)
+        } catch (e: Exception) {
+            try {
+                doFetch(pr, true)
+            } catch (e2: Exception) {
+                old.copy(error = e2.message ?: e2.javaClass.simpleName, fetchTime = now)
+            }
+        }
+    }
+
+    private fun num(j: JSONObject, vararg keys: String): Double? {
+        for (k in keys) {
+            if (j.has(k) && !j.isNull(k)) {
+                val v = j.optString(k).toDoubleOrNull()
+                if (v != null) return v
+            }
+        }
+        return null
+    }
+
+    private fun doFetch(pr: SharedPreferences, forceToken: Boolean): Snapshot {
+        val now = System.currentTimeMillis()
+        val base = (pr.getString("base", DeyeApi.DEFAULT_BASE) ?: DeyeApi.DEFAULT_BASE).trimEnd('/')
+        var token = pr.getString("token", "") ?: ""
+        if (forceToken || token.isEmpty() || now - pr.getLong("tokenTime", 0) > TOKEN_MAX_AGE) {
+            token = DeyeApi.token(
+                base,
+                pr.getString("appId", "")!!.trim(),
+                pr.getString("appSecret", "")!!.trim(),
+                pr.getString("email", "")!!.trim(),
+                pr.getString("pwHash", "")!!,
+            )
+            pr.edit().putString("token", token).putLong("tokenTime", now).apply()
+        }
+        var station = pr.getLong("stationId", 0L)
+        if (station == 0L) {
+            station = DeyeApi.firstStation(base, token)
+            pr.edit().putLong("stationId", station).apply()
+        }
+        val d = DeyeApi.stationLatest(base, token, station)
+
+        val pv = num(d, "generationPower") ?: 0.0
+        val consumption = num(d, "consumptionPower") ?: 0.0
+        val wire = num(d, "wirePower") ?: 0.0
+        val purchase = num(d, "purchasePower") ?: 0.0
+        val batteryP = num(d, "batteryPower") ?: 0.0
+        val charge = num(d, "chargePower") ?: 0.0
+        val discharge = num(d, "dischargePower") ?: 0.0
+        val soc = num(d, "batterySOC", "batterySoc")
+        var t = d.optLong("lastUpdateTime", 0L)
+        if (t in 1..9_999_999_999L) t *= 1000
+
+        val batDir = when {
+            discharge > 1 -> 1
+            charge > 1 -> -1
+            batteryP > 1 -> 1
+            batteryP < -1 -> -1
+            else -> 0
+        }
+        val batAbs = maxOf(abs(batteryP), discharge, charge)
+        val gridDir = when {
+            purchase > 1 -> 1
+            wire > 1 -> 1
+            wire < -1 -> -1
+            else -> 0
+        }
+
+        // Extra detail from the inverter itself: grid presence and UPS load.
+        var offGrid: Boolean? = null
+        var load = consumption
+        try {
+            var sn = pr.getString("inverterSn", "") ?: ""
+            if (sn.isEmpty()) {
+                sn = DeyeApi.findInverterSn(base, token, station) ?: ""
+                if (sn.isNotEmpty()) pr.edit().putString("inverterSn", sn).apply()
+            }
+            if (sn.isNotEmpty()) {
+                val pts = DeyeApi.deviceLatest(base, token, sn)
+                offGrid = gridOff(pts)
+                for ((k, v) in pts) {
+                    val kl = k.lowercase()
+                    val value = v.toDoubleOrNull() ?: continue
+                    if ((kl.contains("ups") && kl.contains("power")) ||
+                        (kl.contains("total") && kl.contains("load") && kl.contains("power"))
+                    ) {
+                        if (value > load) load = value
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return Snapshot(
+            hasData = true,
+            pv = pv,
+            grid = maxOf(abs(wire), purchase),
+            gridDir = if (offGrid == true) 0 else gridDir,
+            battery = batAbs,
+            batDir = batDir,
+            soc = soc,
+            load = load,
+            offGrid = offGrid,
+            dataTime = t,
+            fetchTime = now,
+            error = null,
+        )
+    }
+
+    /** Looks at grid frequency / voltage measure points. Null if unknown. */
+    private fun gridOff(pts: Map<String, String>): Boolean? {
+        val skip = listOf("gen", "ups", "load", "pv", "dc", "inverter", "out")
+        fun ok(k: String) = skip.none { k.contains(it) }
+        val freq = pts.entries.firstOrNull {
+            val k = it.key.lowercase(); k.contains("grid") && k.contains("freq") && ok(k)
+        }?.value?.toDoubleOrNull()
+        if (freq != null) return freq < 5
+        val volt = pts.entries.firstOrNull {
+            val k = it.key.lowercase(); k.contains("grid") && k.contains("volt") && ok(k)
+        }?.value?.toDoubleOrNull()
+        if (volt != null) return volt < 50
+        return null
+    }
+}
