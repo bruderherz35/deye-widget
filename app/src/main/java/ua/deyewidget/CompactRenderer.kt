@@ -100,8 +100,8 @@ object CompactRenderer {
         // percentage (green, like on the inverter screen)
         val soc = if (s.hasData) s.soc else null
         val pct = soc?.let { "${it.toInt()}%" } ?: "--%"
-        val ps = fitText(pct, cw - 2 * dotD, rest * 0.44f, true)
-        val pctColor = if (soc == null || isStale(s)) GREY else BRIGHT_GREEN
+        val ps = fitText(pct, cw - 2 * dotD, rest * 0.5f, true)
+        val pctColor = if (soc == null) GREY else INK
         val pctBase = top + ps * 0.86f
         drawText(c, pct, cx, pctBase, ps, pctColor, true)
 
@@ -109,7 +109,7 @@ object CompactRenderer {
         val areaTop = pctBase + ps * 0.12f
         val areaH = top + rest - areaTop
         val iw = min(cw * 0.94f, areaH / 56f * 108f * 0.96f)
-        batteryIcon(c, cx, areaTop + areaH / 2, iw)
+        batteryIcon(c, cx, areaTop + areaH / 2, iw, soc)
 
         // ON / OFF bar
         val (label, col) = gridLabel(s)
@@ -119,11 +119,20 @@ object CompactRenderer {
         drawText(c, label, bar.centerX(), bar.centerY() + ts * 0.36f, ts, Color.WHITE, true)
     }
 
-    /** Battery outline with a lightning bolt, the same drawing as on the big widget. [width] = whole icon width. */
-    private fun batteryIcon(c: Canvas, cx: Float, cy: Float, width: Float) {
+    /**
+     * Battery outline with a lightning bolt, as on the big widget. The inside is filled green
+     * up to the charge level; the discharged part stays empty. [width] = whole icon width.
+     */
+    private fun batteryIcon(c: Canvas, cx: Float, cy: Float, width: Float, soc: Double? = null) {
         val k = width / 108f
         val ox = cx // icon spans -54..54
         val body = RectF(ox - 54f * k, cy - 28f * k, ox + 46f * k, cy + 28f * k)
+        if (soc != null) {
+            val inset = 7f * k
+            val inner = RectF(body.left + inset, body.top + inset, body.right - inset, body.bottom - inset)
+            inner.right = inner.left + inner.width() * (soc / 100.0).coerceIn(0.0, 1.0).toFloat()
+            if (inner.width() > 0.5f) c.drawRoundRect(inner, 4f * k, 4f * k, fill(BRIGHT_GREEN))
+        }
         c.drawRoundRect(body, 8f * k, 8f * k, stroke(INK, 6f * k))
         c.drawRect(ox + 46f * k, cy - 10f * k, ox + 54f * k, cy + 10f * k, fill(INK))
         val bolt = Path().apply {
@@ -135,6 +144,8 @@ object CompactRenderer {
             lineTo(ox - 4f * k, cy + 12f * k)
             close()
         }
+        // white outline keeps the bolt readable on top of the green fill
+        c.drawPath(bolt, stroke(Color.WHITE, 4f * k))
         c.drawPath(bolt, fill(INK))
     }
 
@@ -196,10 +207,10 @@ object CompactRenderer {
     private fun batteryTile(c: Canvas, s: Snapshot, r: RectF) {
         val (iconSize, iconCy, valueY, capY) = tileLayout(r).let { arrayOf(it[0], it[1], it[2], it[3]) }
         val soc = if (s.hasData) s.soc else null
-        batteryIcon(c, r.centerX(), iconCy, min(r.width() * 0.8f, iconSize * 1.45f))
+        batteryIcon(c, r.centerX(), iconCy, min(r.width() * 0.8f, iconSize * 1.45f), soc)
         val pct = soc?.let { "${it.toInt()}%" } ?: "--%"
         val vs = fitText(pct, r.width() * 0.9f, r.height() * 0.24f, true)
-        drawText(c, pct, r.centerX(), valueY, vs, if (soc == null || isStale(s)) GREY else BRIGHT_GREEN, true)
+        drawText(c, pct, r.centerX(), valueY, vs, if (soc == null) GREY else INK, true)
         val (cap, cc) = flowText(s, long = true) ?: ("батарея" to GREY)
         val cs = fitText(cap, r.width() * 0.92f, r.height() * 0.12f, false)
         drawText(c, cap, r.centerX(), capY, cs, cc, false)
