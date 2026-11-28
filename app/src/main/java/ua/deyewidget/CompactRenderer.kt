@@ -31,8 +31,41 @@ object CompactRenderer {
     fun render(kind: Kind, s: Snapshot, refreshing: Boolean, w: Int, h: Int, gridSince: Long): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val wf = w.toFloat()
-        val hf = h.toFloat()
+        if (kind == Kind.MINI) {
+            // Many launchers clip small widgets with big round corners (a 1x1 becomes a pill).
+            // Draw a square that stays fully visible even then, centred, transparent around it.
+            val side = safeSquare(w.toFloat(), h.toFloat())
+            c.translate((w - side) / 2f, (h - side) / 2f)
+            drawFramed(c, kind, s, refreshing, side, side, gridSince)
+        } else {
+            drawFramed(c, kind, s, refreshing, w.toFloat(), h.toFloat(), gridSince)
+        }
+        return bmp
+    }
+
+    /** Largest square that fits inside a w x h box whose corners may be rounded by up to half the short side. */
+    private fun safeSquare(w: Float, h: Float): Float {
+        val r = min(w, h) / 2f
+        val hw = w / 2f
+        val hh = h / 2f
+        fun fits(side: Float): Boolean {
+            val d = side / 2f
+            if (d > hw || d > hh) return false
+            val ex = d - (hw - r)
+            val ey = d - (hh - r)
+            if (ex <= 0f || ey <= 0f) return true
+            return ex * ex + ey * ey <= r * r
+        }
+        var lo = 0f
+        var hi = min(w, h)
+        repeat(30) {
+            val mid = (lo + hi) / 2f
+            if (fits(mid)) lo = mid else hi = mid
+        }
+        return lo * 0.97f
+    }
+
+    private fun drawFramed(c: Canvas, kind: Kind, s: Snapshot, refreshing: Boolean, wf: Float, hf: Float, gridSince: Long) {
         val m = min(wf, hf)
         val bezel = m * 0.035f + 1f
         c.drawRoundRect(0f, 0f, wf, hf, m * 0.08f, m * 0.08f, fill(BEZEL))
@@ -45,7 +78,6 @@ object CompactRenderer {
         val r = m * 0.08f
         val pad = bezel + m * 0.03f
         refreshDot(c, wf - pad - r, pad + r, r, refreshing, isStale(s))
-        return bmp
     }
 
     // ---------- 1x1 ----------
