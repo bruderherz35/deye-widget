@@ -54,7 +54,7 @@ object WidgetRenderer {
         text(c, SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US).format(Date(t)), 450f, 104f, 44f, INK, Paint.Align.CENTER, true)
         val dow = Calendar.getInstance().apply { timeInMillis = t }.get(Calendar.DAY_OF_WEEK)
         text(c, DAYS[dow - 1], 790f, 104f, 44f, INK, Paint.Align.CENTER, true)
-        gear(c, 905f, 90f)
+        refreshIcon(c, 905f, 90f, refreshing)
 
         // Flow lines
         dotted(c, 307f, 235f, 361f, 235f, 361f, 352f, 430f, 352f)  // PV
@@ -173,16 +173,31 @@ object WidgetRenderer {
         text(c, "кВт", cx, cy + 147f, 26f, GREY, Paint.Align.CENTER, true)
     }
 
-    private fun gear(c: Canvas, cx: Float, cy: Float) {
-        val f = fill(INK)
-        for (i in 0 until 8) {
-            c.save()
-            c.rotate(i * 45f, cx, cy)
-            c.drawRect(cx - 8f, cy - 40f, cx + 8f, cy - 24f, f)
-            c.restore()
+    /** Round "refresh" button: a circular arrow on a light disc. Green while refreshing. */
+    private fun refreshIcon(c: Canvas, cx: Float, cy: Float, active: Boolean) {
+        val col = if (active) DGREEN else INK
+        c.drawCircle(cx, cy, 46f, fill(Color.argb(40, 0, 0, 0)))
+        c.drawCircle(cx, cy, 46f, stroke(Color.argb(90, 0, 0, 0), 3f))
+        val r = 25f
+        val p = stroke(col, 8f)
+        p.strokeCap = Paint.Cap.ROUND
+        c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -60f, 290f, false, p)
+        // arrow head at the end of the arc (angle -60 + 290 = 230 deg)
+        val a = Math.toRadians(230.0)
+        val ex = cx + (cos(a) * r).toFloat()
+        val ey = cy + (sin(a) * r).toFloat()
+        // tangent direction (clockwise) at the end point
+        val tx = -sin(a).toFloat()
+        val ty = cos(a).toFloat()
+        val nx = cos(a).toFloat()
+        val ny = sin(a).toFloat()
+        val head = Path().apply {
+            moveTo(ex + tx * 16f, ey + ty * 16f)
+            lineTo(ex - nx * 14f, ey - ny * 14f)
+            lineTo(ex + nx * 14f, ey + ny * 14f)
+            close()
         }
-        c.drawCircle(cx, cy, 25f, stroke(INK, 14f))
-        c.drawCircle(cx, cy, 7f, f)
+        c.drawPath(head, fill(col))
     }
 
     // ---------- icons ----------
