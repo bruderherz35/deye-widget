@@ -165,15 +165,21 @@ object Updater {
         // Extra detail from the inverter itself: grid presence and UPS load.
         var offGrid: Boolean? = null
         var load = consumption
+        var diag = ""
         try {
             var sn = pr.getString("inverterSn", "") ?: ""
             if (sn.isEmpty()) {
                 sn = DeyeApi.findInverterSn(base, token, station) ?: ""
                 if (sn.isNotEmpty()) pr.edit().putString("inverterSn", sn).apply()
             }
-            if (sn.isNotEmpty()) {
+            if (sn.isEmpty()) {
+                diag = "інвертор не знайдено у списку пристроїв"
+            } else {
                 val pts = DeyeApi.deviceLatest(base, token, sn)
-                offGrid = gridOff(pts)
+                pr.edit().putString("lastPoints", JSONObject(pts as Map<*, *>).toString()).apply()
+                val g = gridOff(pts)
+                offGrid = g.first
+                diag = if (pts.isEmpty()) "інвертор $sn не повернув даних" else g.second
                 for ((k, v) in pts) {
                     val kl = k.lowercase()
                     val value = v.toDoubleOrNull() ?: continue
@@ -184,8 +190,15 @@ object Updater {
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            diag = "помилка даних інвертора: ${e.message}"
         }
+        // Fallback: power flowing from/to the grid means the grid is definitely there.
+        if (offGrid == null && (purchase > 20 || abs(wire) > 20)) {
+            offGrid = false
+            diag += "; за потоком мережі: світло є"
+        }
+        pr.edit().putString("gridDiag", diag).apply()
 
         return Snapshot(
             hasData = true,
@@ -203,18 +216,53 @@ object Updater {
         )
     }
 
-    /** Looks at grid frequency / voltage measure points. Null if unknown. */
-    private fun gridOff(pts: Map<String, String>): Boolean? {
-        val skip = listOf("gen", "ups", "load", "pv", "dc", "inverter", "out")
+    /** Looks at grid status / frequency / voltage measure points. Returns state (null if unknown) and a description. */
+    private fun gridOff(pts: Map<String, String>): Pair<Boolean?, String> {
+        val skip = listOf("gen", "ups", "load", "pv", "dc", "inverter", "out", "meter", "ct")
         fun ok(k: String) = skip.none { k.contains(it) }
-        val freq = pts.entries.firstOrNull {
-            val k = it.key.lowercase(); k.contains("grid") && k.contains("freq") && ok(k)
-        }?.value?.toDoubleOrNull()
-        if (freq != null) return freq < 5
-        val volt = pts.entries.firstOrNull {
-            val k = it.key.lowercase(); k.contains("grid") && k.contains("volt") && ok(k)
-        }?.value?.toDoubleOrNull()
-        if (volt != null) return volt < 50
-        return null
+        val entries = pts.entries.map { it.key.lowercase() to it }
+        // 2) grid frequency
+        val freqs = entries.filter { (k, _) -> k.contains("grid") && k.contains("freq") && ok(k) }
+            .mapNotNull { (_, e) -> e.value.toDoubleOrNull()?.let { e.key to it } }
+        if (freqs.isNotEmpty()) {
+            val off = freqs.all { it.second < 5 }
+            return off to freqs.joinToString { "${it.first}=${it.second}" }
+        }
+        // 3) grid voltage
+        val volts = entries.filter { (k, _) -> k.contains("grid") && k.contains("volt") && ok(k) }
+            .mapNotNull { (_, e) -> e.value.toDoubleOrNull()?.let { e.key to it } }
+        if (volts.isNotEmpty()) {
+            val off = volts.all { it.second < 50 }
+            return off to volts.joinToString { "${it.first}=${it.second}" }
+        }
+        // 4) explicit status text (last resort)
+        entries.firstOrNull { (k, _) -> k.contains("grid") && (k.contains("status") || k.contains("state")) && ok(k) }
+            ?.let { (_, e) ->
+                val v = e.value.lowercase()
+                if (v.contains("off") || v.contains("disconnect") || v.contains("abnormal") || v == "0")
+                    return true to "${e.key}=${e.value}"
+                if (v.contains("on") || v.contains("connect") || v.contains("normal") || v == "1")
+                    return false to "${e.key}=${e.value}"
+            }
+        val gridKeys = pts.keys.filter { it.lowercase().contains("grid") }
+        return null to "немає частоти/напруги мережі серед ${pts.size} показників" +
+            if (gridKeys.isNotEmpty()) " (є: ${gridKeys.take(6).joinToString()})" else ""
+    }
+
+    // ---------- journal ----------
+
+    fun log(ctx: Context, msg: String) {
+        val pr = prefs(ctx)
+        val arr = try { org.json.JSONArray(pr.getString("journal", "[]")) } catch (e: Exception) { org.json.JSONArray() }
+        val line = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.US).format(java.util.Date()) + "  " + msg
+        val out = org.json.JSONArray().put(line)
+        for (i in 0 until minOf(arr.length(), 59)) out.put(arr.optString(i))
+        pr.edit().putString("journal", out.toString()).apply()
+    }
+
+    fun journal(ctx: Context): String {
+        val arr = try { org.json.JSONArray(prefs(ctx).getString("journal", "[]")) } catch (e: Exception) { org.json.JSONArray() }
+        if (arr.length() == 0) return "Записів поки немає."
+        return (0 until arr.length()).joinToString("\n") { arr.optString(it) }
     }
 }

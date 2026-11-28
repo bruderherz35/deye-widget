@@ -69,14 +69,28 @@ object DeyeApi {
 
     /** Finds the inverter serial number of the station, or null. */
     fun findInverterSn(base: String, token: String, stationId: Long): String? {
-        val body = JSONObject().put("page", 1).put("size", 20)
-            .put("stationIds", JSONArray().put(stationId))
-        val j = post("$base/station/device", body, token)
-        val found = mutableListOf<JSONObject>()
-        collect(j) { it.has("deviceSn") }.forEach { found.add(it) }
-        val inv = found.firstOrNull { it.optString("deviceType").equals("INVERTER", true) }
-            ?: found.firstOrNull()
-        return inv?.optString("deviceSn")?.takeIf { it.isNotEmpty() }
+        val attempts = listOf(
+            "station/device" to JSONObject().put("page", 1).put("size", 20)
+                .put("stationIds", JSONArray().put(stationId)),
+            "station/listWithDevice" to JSONObject().put("page", 1).put("size", 20),
+            "device/list" to JSONObject().put("page", 1).put("size", 20),
+        )
+        var lastErr: Exception? = null
+        for ((path, body) in attempts) {
+            try {
+                val j = post("$base/$path", body, token)
+                val found = collect(j) { it.has("deviceSn") }
+                val inv = found.firstOrNull { it.optString("deviceType").equals("INVERTER", true) }
+                    ?: found.firstOrNull { !it.optString("deviceType").contains("COLLECTOR", true) }
+                    ?: found.firstOrNull()
+                val sn = inv?.optString("deviceSn")?.takeIf { it.isNotEmpty() }
+                if (sn != null) return sn
+            } catch (e: Exception) {
+                lastErr = e
+            }
+        }
+        if (lastErr != null) throw lastErr
+        return null
     }
 
     /** Returns all key/value measure points of the device. */

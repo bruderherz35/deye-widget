@@ -40,7 +40,13 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
             val s = Updater.fetch(ctx)
             Updater.save(ctx, s)
             Updater.pushToWidgets(ctx, s)
-            if (s.error == null) checkGrid(ctx, s)
+            if (s.error == null) {
+                val st = when (s.offGrid) { true -> "світла немає"; false -> "світло є"; null -> "стан мережі невідомий" }
+                Updater.log(ctx, "перевірка: $st (${Updater.prefs(ctx).getString("gridDiag", "")})")
+                checkGrid(ctx, s)
+            } else {
+                Updater.log(ctx, "помилка: ${s.error}")
+            }
         } finally {
             Updater.scheduleNext(ctx)
         }
@@ -58,6 +64,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
         val since = pr.getLong("gridSince", 0L)
         pr.edit().putString("gridState", newState).putLong("gridSince", now).apply()
         if (prev.isNullOrEmpty()) return  // first reading: just remember it
+        Updater.log(ctx, if (off) "🔔 сповіщення: світло зникло" else "🔔 сповіщення: світло з'явилося")
         Notifier.gridChanged(ctx, off, s, if (since > 0) now - since else 0L)
     }
 }

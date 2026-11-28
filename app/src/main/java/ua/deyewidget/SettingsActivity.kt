@@ -9,6 +9,8 @@ import android.graphics.Typeface
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.graphics.Color
@@ -142,7 +144,7 @@ class SettingsActivity : Activity() {
                     if (s.error != null) throw ApiException("дані: ${s.error}")
                     log.append("✓ Дані отримано: батарея ${s.soc?.toInt() ?: "?"}%\n")
                     when (s.offGrid) {
-                        null -> log.append("⚠ Стан мережі визначити не вдалося, сповіщення про світло можуть не працювати\n")
+                        null -> log.append("⚠ Стан мережі визначити не вдалося, сповіщення про світло не працюватимуть (${pr.getString("gridDiag", "")})\n")
                         true -> log.append("✓ Мережа: світла зараз немає\n")
                         false -> log.append("✓ Мережа: світло є\n")
                     }
@@ -224,7 +226,44 @@ class SettingsActivity : Activity() {
                 }.start()
             }
         })
-        if (pr.getBoolean("notifyEnabled", true)) askNotifyPermission()
+        root.addView(Button(this).apply {
+            text = "Дозволити роботу у фоні (без обмежень батареї)"
+            setOnClickListener { askBatteryExemption(true) }
+        })
+
+        root.addView(header("🛠 Діагностика"))
+        root.addView(Button(this).apply {
+            text = "Журнал перевірок"
+            setOnClickListener {
+                AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Журнал перевірок")
+                    .setMessage(Updater.journal(this@SettingsActivity))
+                    .setPositiveButton("Закрити", null)
+                    .show()
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Дані інвертора (для налагодження)"
+            setOnClickListener {
+                val txt = try {
+                    val j = org.json.JSONObject(pr.getString("lastPoints", "{}") ?: "{}")
+                    val keys = j.keys().asSequence().toList()
+                        .sortedWith(compareBy({ !it.lowercase().contains("grid") }, { it }))
+                    "Мережа: ${pr.getString("gridDiag", "—")}\n\n" +
+                        if (keys.isEmpty()) "Даних інвертора ще немає. Натисніть «Зберегти й перевірити»."
+                        else keys.joinToString("\n") { "$it = ${j.optString(it)}" }
+                } catch (e: Exception) { e.toString() }
+                AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("Дані інвертора")
+                    .setMessage(txt)
+                    .setPositiveButton("Закрити", null)
+                    .show()
+            }
+        })
+        if (pr.getBoolean("notifyEnabled", true)) {
+            askNotifyPermission()
+            askBatteryExemption(false)
+        }
 
         scroll.addView(root)
         setContentView(scroll)
@@ -310,6 +349,26 @@ class SettingsActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
+    }
+
+    private fun askBatteryExemption(force: Boolean) {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) {
+            if (force) AlertDialog.Builder(this).setMessage("Вже дозволено: застосунок працює у фоні без обмежень.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val pr = Updater.prefs(this)
+        if (!force && pr.getBoolean("askedBattery", false)) return
+        pr.edit().putBoolean("askedBattery", true).apply()
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        } catch (_: Exception) {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { }
         }
     }
 
