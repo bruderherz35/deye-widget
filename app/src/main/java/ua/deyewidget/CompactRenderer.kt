@@ -16,7 +16,8 @@ import kotlin.math.sin
 /** Small widgets (1x1, 2x1, 3x1). Everything is laid out from the real widget size. */
 object CompactRenderer {
     private val BG = Color.rgb(226, 234, 242)
-    private val EDGE = Color.rgb(184, 198, 212)
+    private val BEZEL = Color.rgb(28, 28, 30)
+    private val BRIGHT_GREEN = Color.rgb(70, 205, 70)
     private val TILE = Color.argb(170, 255, 255, 255)
     private val INK = Color.rgb(28, 30, 34)
     private val GREY = Color.rgb(120, 128, 138)
@@ -32,16 +33,17 @@ object CompactRenderer {
         val c = Canvas(bmp)
         val wf = w.toFloat()
         val hf = h.toFloat()
-        val rad = min(wf, hf) * 0.18f
-        c.drawRoundRect(1f, 1f, wf - 1f, hf - 1f, rad, rad, fill(BG))
-        c.drawRoundRect(1f, 1f, wf - 1f, hf - 1f, rad, rad, stroke(EDGE, min(wf, hf) * 0.012f + 1f))
+        val m = min(wf, hf)
+        val bezel = m * 0.035f + 1f
+        c.drawRoundRect(0f, 0f, wf, hf, m * 0.08f, m * 0.08f, fill(BEZEL))
+        c.drawRoundRect(bezel, bezel, wf - bezel, hf - bezel, m * 0.045f, m * 0.045f, fill(BG))
         when (kind) {
             Kind.MINI -> mini(c, s, wf, hf)
             Kind.WIDE2 -> tiles(c, s, wf, hf, gridSince, 2)
             Kind.WIDE3 -> tiles(c, s, wf, hf, gridSince, 4)
         }
-        val r = min(wf, hf) * (if (kind == Kind.MINI) 0.095f else 0.085f)
-        val pad = min(wf, hf) * 0.05f
+        val r = m * 0.08f
+        val pad = bezel + m * 0.03f
         refreshDot(c, wf - pad - r, pad + r, r, refreshing, isStale(s))
         return bmp
     }
@@ -49,50 +51,72 @@ object CompactRenderer {
     // ---------- 1x1 ----------
 
     private fun mini(c: Canvas, s: Snapshot, w: Float, h: Float) {
-        val pad = min(w, h) * 0.06f
-        val pillH = h * 0.2f
-        val boxW = w - 2 * pad
-        val boxH = h - pillH - 3 * pad
-        val d = min(boxW, boxH)
-        val cx = w / 2
-        val cy = pad + boxH / 2
-        val sw = d * 0.11f
-        val r = d / 2 - sw / 2
-        val rect = RectF(cx - r, cy - r, cx + r, cy + r)
-        c.drawArc(rect, 0f, 360f, false, stroke(TRACK, sw))
+        val m = min(w, h)
+        val inset = m * 0.035f + 1f + m * 0.04f
+        val left = inset
+        val right = w - inset
+        val top = inset
+        val bottom = h - inset
+        val cw = right - left
+        val ch = bottom - top
+        val dotD = m * 0.16f + m * 0.03f
+        val barH = ch * 0.25f
+        val gap = ch * 0.05f
+        val rest = ch - barH - gap
+        val cx = (left + right) / 2
+
+        // percentage (green, like on the inverter screen)
         val soc = if (s.hasData) s.soc else null
-        if (soc != null) {
-            val p = stroke(socColor(soc), sw)
-            p.strokeCap = Paint.Cap.ROUND
-            c.drawArc(rect, -90f, (360f * (soc / 100.0).coerceIn(0.0, 1.0)).toFloat(), false, p)
-        }
         val pct = soc?.let { "${it.toInt()}%" } ?: "--%"
-        val size = fitText(pct, d * 0.62f, d * 0.30f, true)
-        val col = if (isStale(s) || soc == null) GREY else INK
-        drawText(c, pct, cx, cy + size * 0.30f, size, col, true)
-        flowText(s)?.let { (t, fc) ->
-            val fs = fitText(t, d * 0.6f, d * 0.12f, true)
-            drawText(c, t, cx, cy + size * 0.30f + fs * 1.25f, fs, fc, true)
+        val ps = fitText(pct, cw - 2 * dotD, rest * 0.44f, true)
+        val pctColor = if (soc == null || isStale(s)) GREY else BRIGHT_GREEN
+        val pctBase = top + ps * 0.86f
+        drawText(c, pct, cx, pctBase, ps, pctColor, true)
+
+        // battery symbol, same as on the big widget
+        val areaTop = pctBase + ps * 0.12f
+        val areaH = top + rest - areaTop
+        val iw = min(cw * 0.94f, areaH / 56f * 108f * 0.96f)
+        batteryIcon(c, cx, areaTop + areaH / 2, iw)
+
+        // ON / OFF bar
+        val (label, col) = gridLabel(s)
+        val bar = RectF(left, bottom - barH, right, bottom)
+        c.drawRoundRect(bar, barH * 0.14f, barH * 0.14f, fill(col))
+        val ts = fitText(label, bar.width() * 0.86f, barH * 0.72f, true)
+        drawText(c, label, bar.centerX(), bar.centerY() + ts * 0.36f, ts, Color.WHITE, true)
+    }
+
+    /** Battery outline with a lightning bolt, the same drawing as on the big widget. [width] = whole icon width. */
+    private fun batteryIcon(c: Canvas, cx: Float, cy: Float, width: Float) {
+        val k = width / 108f
+        val ox = cx // icon spans -54..54
+        val body = RectF(ox - 54f * k, cy - 28f * k, ox + 46f * k, cy + 28f * k)
+        c.drawRoundRect(body, 8f * k, 8f * k, stroke(INK, 6f * k))
+        c.drawRect(ox + 46f * k, cy - 10f * k, ox + 54f * k, cy + 10f * k, fill(INK))
+        val bolt = Path().apply {
+            moveTo(ox - 34f * k, cy - 12f * k)
+            lineTo(ox + 4f * k, cy - 2f * k)
+            lineTo(ox - 2f * k, cy - 12f * k)
+            lineTo(ox + 28f * k, cy + 12f * k)
+            lineTo(ox - 10f * k, cy + 2f * k)
+            lineTo(ox - 4f * k, cy + 12f * k)
+            close()
         }
-        // grid pill
-        val (label, pc) = gridLabel(s, short = true)
-        val pr = RectF(pad, h - pad - pillH, w - pad, h - pad)
-        c.drawRoundRect(pr, pillH / 2, pillH / 2, fill(pc))
-        val ts = fitText(label, pr.width() - pillH * 0.6f, pillH * 0.58f, true)
-        drawText(c, label, pr.centerX(), pr.centerY() + ts * 0.36f, ts, Color.WHITE, true)
+        c.drawPath(bolt, fill(INK))
     }
 
     // ---------- 2x1 / 3x1 ----------
 
     private fun tiles(c: Canvas, s: Snapshot, w: Float, h: Float, gridSince: Long, count: Int) {
-        val pad = min(w, h) * 0.07f
-        val gap = pad * 0.7f
+        val pad = min(w, h) * 0.035f + 1f + min(w, h) * 0.035f
+        val gap = min(w, h) * 0.035f
         val tw = (w - 2 * pad - gap * (count - 1)) / count
         val th = h - 2 * pad
         for (i in 0 until count) {
             val x = pad + i * (tw + gap)
             val r = RectF(x, pad, x + tw, pad + th)
-            c.drawRoundRect(r, min(tw, th) * 0.16f, min(tw, th) * 0.16f, fill(TILE))
+            c.drawRoundRect(r, min(tw, th) * 0.07f, min(tw, th) * 0.07f, fill(TILE))
             when (i) {
                 0 -> gridTile(c, s, r, gridSince)
                 1 -> batteryTile(c, s, r)
@@ -117,7 +141,7 @@ object CompactRenderer {
 
     private fun gridTile(c: Canvas, s: Snapshot, r: RectF, since: Long) {
         val (iconSize, iconCy, valueY, capY) = tileLayout(r).let { arrayOf(it[0], it[1], it[2], it[3]) }
-        val (label, col) = gridLabel(s, short = false)
+        val (label, col) = gridLabel(s)
         icon(c, r.centerX(), iconCy, iconSize / 140f) { WidgetRenderer.tower(it, 0f, 0f, col) }
         if (s.hasData && s.offGrid == true) {
             // small red cross over the tower
@@ -140,22 +164,10 @@ object CompactRenderer {
     private fun batteryTile(c: Canvas, s: Snapshot, r: RectF) {
         val (iconSize, iconCy, valueY, capY) = tileLayout(r).let { arrayOf(it[0], it[1], it[2], it[3]) }
         val soc = if (s.hasData) s.soc else null
-        // horizontal battery with fill level
-        val bw = iconSize * 1.25f
-        val bh = iconSize * 0.62f
-        val body = RectF(r.centerX() - bw / 2, iconCy - bh / 2, r.centerX() + bw / 2 - bh * 0.18f, iconCy + bh / 2)
-        val sw = bh * 0.1f
-        c.drawRoundRect(body, bh * 0.16f, bh * 0.16f, stroke(INK, sw))
-        c.drawRect(body.right, iconCy - bh * 0.2f, body.right + bh * 0.16f, iconCy + bh * 0.2f, fill(INK))
-        if (soc != null) {
-            val inner = RectF(body.left + sw * 1.4f, body.top + sw * 1.4f, body.right - sw * 1.4f, body.bottom - sw * 1.4f)
-            inner.right = inner.left + inner.width() * (soc / 100.0).coerceIn(0.0, 1.0).toFloat()
-            c.drawRoundRect(inner, bh * 0.08f, bh * 0.08f, fill(socColor(soc)))
-        }
-        if (s.hasData && s.batDir == -1 && s.battery > 10) bolt(c, body.centerX(), iconCy, bh * 0.75f)
+        batteryIcon(c, r.centerX(), iconCy, min(r.width() * 0.8f, iconSize * 1.45f))
         val pct = soc?.let { "${it.toInt()}%" } ?: "--%"
         val vs = fitText(pct, r.width() * 0.9f, r.height() * 0.24f, true)
-        drawText(c, pct, r.centerX(), valueY, vs, if (soc == null || isStale(s)) GREY else INK, true)
+        drawText(c, pct, r.centerX(), valueY, vs, if (soc == null || isStale(s)) GREY else BRIGHT_GREEN, true)
         val (cap, cc) = flowText(s, long = true) ?: ("батарея" to GREY)
         val cs = fitText(cap, r.width() * 0.92f, r.height() * 0.12f, false)
         drawText(c, cap, r.centerX(), capY, cs, cc, false)
@@ -185,10 +197,10 @@ object CompactRenderer {
         else -> RED
     }
 
-    private fun gridLabel(s: Snapshot, short: Boolean): Pair<String, Int> = when {
-        !s.hasData || s.offGrid == null -> (if (short) "Мережа ?" else "Невідомо") to GREY
-        s.offGrid == true -> "Нема світла" to RED
-        else -> "Світло є" to GREEN
+    private fun gridLabel(s: Snapshot): Pair<String, Int> = when {
+        !s.hasData || s.offGrid == null -> "?" to GREY
+        s.offGrid == true -> "OFF" to RED
+        else -> "ON" to GREEN
     }
 
     private fun flowText(s: Snapshot, long: Boolean = false): Pair<String, Int>? {
