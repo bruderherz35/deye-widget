@@ -31,14 +31,57 @@ object Updater {
         prefs(ctx).edit().putString("snap", s.toJson().toString()).apply()
     }
 
-    private data class Kind(val cls: Class<*>, val compact: CompactRenderer.Kind?, val defW: Int, val defH: Int)
+    private data class Kind(val cls: Class<*>, val compact: CompactRenderer.Kind?, val defW: Int, val defH: Int, val layout: Int)
 
     private val KINDS = listOf(
-        Kind(DeyeWidgetProvider::class.java, null, 0, 0),
-        Kind(MiniWidgetProvider::class.java, CompactRenderer.Kind.MINI, 72, 92),
-        Kind(Wide2WidgetProvider::class.java, CompactRenderer.Kind.WIDE2, 160, 92),
-        Kind(Wide3WidgetProvider::class.java, CompactRenderer.Kind.WIDE3, 250, 92),
+        Kind(DeyeWidgetProvider::class.java, null, 0, 0, R.layout.widget),
+        Kind(MiniWidgetProvider::class.java, CompactRenderer.Kind.MINI, 72, 92, R.layout.widget_mini),
+        Kind(Wide2WidgetProvider::class.java, CompactRenderer.Kind.WIDE2, 160, 92, R.layout.widget_wide),
+        Kind(Wide3WidgetProvider::class.java, CompactRenderer.Kind.WIDE3, 250, 92, R.layout.widget_wide),
     )
+
+    // ---------- which app opens on tap ----------
+
+    /** Launchable apps: package to label, sorted by label. */
+    fun launchableApps(ctx: Context): List<Pair<String, String>> {
+        val pm = ctx.packageManager
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(i, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+    }
+
+    /** Finds the official Deye Cloud app, if installed. */
+    fun detectDeyeApp(ctx: Context): String? =
+        launchableApps(ctx).firstOrNull { (pkg, label) ->
+            pkg != ctx.packageName && (label.contains("deye", true) || pkg.contains("deye", true))
+        }?.first
+
+    /** Package that opens on tap: chosen in settings, else Deye Cloud, else this app. */
+    fun openPackage(ctx: Context): String {
+        val chosen = prefs(ctx).getString("openPkg", "") ?: ""
+        if (chosen.isNotEmpty()) return chosen
+        return detectDeyeApp(ctx) ?: ctx.packageName
+    }
+
+    fun appLabel(ctx: Context, pkg: String): String = try {
+        val pm = ctx.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) {
+        pkg
+    }
+
+    private fun openPendingIntent(ctx: Context): PendingIntent {
+        val pkg = openPackage(ctx)
+        val launch = (if (pkg == ctx.packageName) null else ctx.packageManager.getLaunchIntentForPackage(pkg))
+            ?: Intent(ctx, SettingsActivity::class.java)
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(
+            ctx, 100, launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
     fun hasAnyWidget(ctx: Context): Boolean {
         val mgr = AppWidgetManager.getInstance(ctx)
@@ -49,6 +92,7 @@ object Updater {
         val mgr = AppWidgetManager.getInstance(ctx)
         val gridSince = prefs(ctx).getLong("gridSince", 0L)
         val density = ctx.resources.displayMetrics.density
+        val openPi = openPendingIntent(ctx)
         KINDS.forEachIndexed { index, kind ->
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, kind.cls))
             if (ids.isEmpty()) return@forEachIndexed
@@ -77,9 +121,10 @@ object Updater {
                             gridSince
                         )
                     }
-                    val rv = RemoteViews(ctx.packageName, R.layout.widget)
+                    val rv = RemoteViews(ctx.packageName, kind.layout)
                     rv.setImageViewBitmap(R.id.img, bmp)
-                    rv.setOnClickPendingIntent(R.id.root, pi)
+                    rv.setOnClickPendingIntent(R.id.img, openPi)
+                    rv.setOnClickPendingIntent(R.id.refresh, pi)
                     mgr.updateAppWidget(id, rv)
                 } catch (_: Exception) {
                 }

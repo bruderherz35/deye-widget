@@ -231,6 +231,46 @@ class SettingsActivity : Activity() {
             setOnClickListener { askBatteryExemption(true) }
         })
 
+        root.addView(header("👆 Натискання на віджет"))
+        root.addView(TextView(this).apply {
+            textSize = 14f
+            text = "Кнопка ⟳ у кутку віджета оновлює дані. Натискання на решту віджета відкриває застосунок:"
+        })
+        val openBtn = Button(this).apply { isAllCaps = false }
+        fun refreshOpenBtn() {
+            openBtn.text = "Відкривати: " + Updater.appLabel(this, Updater.openPackage(this))
+        }
+        refreshOpenBtn()
+        openBtn.setOnClickListener {
+            val deye = Updater.detectDeyeApp(this)
+            val opts = mutableListOf<Pair<String, String>>()
+            if (deye != null) opts.add(deye to Updater.appLabel(this, deye) + " (офіційний)")
+            opts.add(packageName to "Deye віджет (ці налаштування)")
+            opts.add("" to "Інший застосунок…")
+            AlertDialog.Builder(this)
+                .setTitle("Що відкривати при натисканні")
+                .setItems(opts.map { it.second }.toTypedArray()) { _, which ->
+                    val pkg = opts[which].first
+                    if (pkg.isNotEmpty()) {
+                        pr.edit().putString("openPkg", pkg).apply()
+                        refreshOpenBtn()
+                        Updater.pushToWidgets(applicationContext, Updater.cached(applicationContext))
+                    } else {
+                        val apps = Updater.launchableApps(this).filter { it.first != packageName }
+                        AlertDialog.Builder(this)
+                            .setTitle("Виберіть застосунок")
+                            .setItems(apps.map { it.second }.toTypedArray()) { _, i ->
+                                pr.edit().putString("openPkg", apps[i].first).apply()
+                                refreshOpenBtn()
+                                Updater.pushToWidgets(applicationContext, Updater.cached(applicationContext))
+                            }
+                            .show()
+                    }
+                }
+                .show()
+        }
+        root.addView(openBtn)
+
         root.addView(header("🛠 Діагностика"))
         root.addView(Button(this).apply {
             text = "Журнал перевірок"
