@@ -31,19 +31,60 @@ object Updater {
         prefs(ctx).edit().putString("snap", s.toJson().toString()).apply()
     }
 
+    private data class Kind(val cls: Class<*>, val compact: CompactRenderer.Kind?, val defW: Int, val defH: Int)
+
+    private val KINDS = listOf(
+        Kind(DeyeWidgetProvider::class.java, null, 0, 0),
+        Kind(MiniWidgetProvider::class.java, CompactRenderer.Kind.MINI, 72, 92),
+        Kind(Wide2WidgetProvider::class.java, CompactRenderer.Kind.WIDE2, 160, 92),
+        Kind(Wide3WidgetProvider::class.java, CompactRenderer.Kind.WIDE3, 250, 92),
+    )
+
+    fun hasAnyWidget(ctx: Context): Boolean {
+        val mgr = AppWidgetManager.getInstance(ctx)
+        return KINDS.any { mgr.getAppWidgetIds(ComponentName(ctx, it.cls)).isNotEmpty() }
+    }
+
     fun pushToWidgets(ctx: Context, s: Snapshot, refreshing: Boolean = false) {
         val mgr = AppWidgetManager.getInstance(ctx)
-        val ids = mgr.getAppWidgetIds(ComponentName(ctx, DeyeWidgetProvider::class.java))
-        if (ids.isEmpty()) return
-        val rv = RemoteViews(ctx.packageName, R.layout.widget)
-        rv.setImageViewBitmap(R.id.img, WidgetRenderer.render(s, refreshing))
-        val intent = Intent(ctx, DeyeWidgetProvider::class.java).setAction(ACTION_REFRESH)
-        val pi = PendingIntent.getBroadcast(
-            ctx, 0, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        rv.setOnClickPendingIntent(R.id.root, pi)
-        mgr.updateAppWidget(ids, rv)
+        val gridSince = prefs(ctx).getLong("gridSince", 0L)
+        val density = ctx.resources.displayMetrics.density
+        KINDS.forEachIndexed { index, kind ->
+            val ids = mgr.getAppWidgetIds(ComponentName(ctx, kind.cls))
+            if (ids.isEmpty()) return@forEachIndexed
+            val intent = Intent(ctx, kind.cls).setAction(ACTION_REFRESH)
+            val pi = PendingIntent.getBroadcast(
+                ctx, index, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            for (id in ids) {
+                try {
+                    val bmp = if (kind.compact == null) {
+                        WidgetRenderer.render(s, refreshing)
+                    } else {
+                        val o = mgr.getAppWidgetOptions(id)
+                        // Portrait size: min width x max height.
+                        var wDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+                        var hDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+                        if (wDp <= 0) wDp = kind.defW
+                        if (hDp <= 0) hDp = kind.defH
+                        var scale = density * 1.5f
+                        val maxSide = maxOf(wDp, hDp) * scale
+                        if (maxSide > 900f) scale *= 900f / maxSide
+                        CompactRenderer.render(
+                            kind.compact, s, refreshing,
+                            (wDp * scale).toInt().coerceAtLeast(40), (hDp * scale).toInt().coerceAtLeast(40),
+                            gridSince
+                        )
+                    }
+                    val rv = RemoteViews(ctx.packageName, R.layout.widget)
+                    rv.setImageViewBitmap(R.id.img, bmp)
+                    rv.setOnClickPendingIntent(R.id.root, pi)
+                    mgr.updateAppWidget(id, rv)
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     private fun netConstraints() =

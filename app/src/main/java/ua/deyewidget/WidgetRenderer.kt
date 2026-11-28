@@ -204,13 +204,13 @@ object WidgetRenderer {
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
-    private fun solar(c: Canvas, cx: Float, cy: Float) {
-        val ink = fill(INK)
+    internal fun solar(c: Canvas, cx: Float, cy: Float, inkColor: Int = INK, bg: Int = BG) {
+        val ink = fill(inkColor)
         val sx = cx - 28f
         val sy = cy - 40f
-        c.drawCircle(sx, sy, 15f, stroke(INK, 4f))
+        c.drawCircle(sx, sy, 15f, stroke(inkColor, 4f))
         c.drawCircle(sx, sy, 8f, ink)
-        val ray = stroke(INK, 3f)
+        val ray = stroke(inkColor, 3f)
         for (i in 0 until 12) {
             val a = Math.toRadians(i * 30.0)
             c.drawLine(
@@ -224,7 +224,7 @@ object WidgetRenderer {
             moveTo(bl, bot); lineTo(br, bot); lineTo(tr, top); lineTo(tl, top); close()
         }
         c.drawPath(panel, ink)
-        val g = stroke(BG, 4f)
+        val g = stroke(bg, 4f)
         for (i in 1..2) {
             val t = i / 3f
             val y = lerp(top, bot, t)
@@ -238,8 +238,8 @@ object WidgetRenderer {
         c.drawRect(cx - 30f, bot + 16f, cx + 40f, bot + 23f, ink)
     }
 
-    private fun tower(c: Canvas, cx: Float, cy: Float) {
-        val p = stroke(INK, 6f)
+    internal fun tower(c: Canvas, cx: Float, cy: Float, col: Int = INK) {
+        val p = stroke(col, 6f)
         val topY = cy - 58f; val botY = cy + 58f
         fun xl(y: Float) = lerp(cx - 8f, cx - 32f, (y - topY) / (botY - topY))
         fun xr(y: Float) = lerp(cx + 8f, cx + 32f, (y - topY) / (botY - topY))
@@ -249,18 +249,18 @@ object WidgetRenderer {
         val a1 = cy - 38f; val a2 = cy - 12f
         c.drawLine(cx - 44f, a1, cx + 44f, a1, p)
         c.drawLine(cx - 58f, a2, cx + 58f, a2, p)
-        val ins = stroke(INK, 4f)
+        val ins = stroke(col, 4f)
         for (x in floatArrayOf(cx - 42f, cx + 42f)) c.drawLine(x, a1, x, a1 + 12f, ins)
         for (x in floatArrayOf(cx - 56f, cx + 56f)) c.drawLine(x, a2, x, a2 + 12f, ins)
         val levels = floatArrayOf(a1, a2, cy + 20f, botY)
-        val br = stroke(INK, 4f)
+        val br = stroke(col, 4f)
         for (i in 0 until levels.size - 1) {
             val y1 = levels[i]; val y2 = levels[i + 1]
             c.drawLine(xl(y1), y1, xr(y2), y2, br)
             c.drawLine(xr(y1), y1, xl(y2), y2, br)
             c.drawLine(xl(y2), y2, xr(y2), y2, br)
         }
-        c.drawRect(cx - 48f, botY, cx + 48f, botY + 8f, fill(INK))
+        c.drawRect(cx - 48f, botY, cx + 48f, botY + 8f, fill(col))
     }
 
     private fun battery(c: Canvas, cx: Float, cy: Float, soc: Double?, hasData: Boolean) {
@@ -280,10 +280,10 @@ object WidgetRenderer {
         c.drawPath(bolt, fill(INK))
     }
 
-    private fun house(c: Canvas, cx: Float, cy: Float) {
-        val ink = fill(INK)
+    internal fun house(c: Canvas, cx: Float, cy: Float, inkColor: Int = INK, bg: Int = BG) {
+        val ink = fill(inkColor)
         c.drawRect(cx + 28f, cy - 62f, cx + 42f, cy - 28f, ink)
-        val roof = stroke(INK, 12f)
+        val roof = stroke(inkColor, 12f)
         roof.strokeCap = Paint.Cap.ROUND
         val rp = Path().apply {
             moveTo(cx - 66f, cy - 2f); lineTo(cx, cy - 58f); lineTo(cx + 66f, cy - 2f)
@@ -294,7 +294,7 @@ object WidgetRenderer {
             lineTo(cx + 44f, cy + 50f); lineTo(cx - 44f, cy + 50f); close()
         }
         c.drawPath(body, ink)
-        val win = fill(BG)
+        val win = fill(bg)
         c.drawRect(cx - 24f, cy + 2f, cx - 4f, cy + 34f, win)
         c.drawRect(cx + 4f, cy + 2f, cx + 24f, cy + 34f, win)
         c.drawRect(cx - 64f, cy + 56f, cx + 64f, cy + 63f, ink)

@@ -8,7 +8,8 @@ import android.os.Bundle
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 
-class DeyeWidgetProvider : AppWidgetProvider() {
+/** Shared behaviour of all widget sizes. */
+open class BaseWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
         Updater.pushToWidgets(ctx, Updater.cached(ctx))
@@ -20,8 +21,8 @@ class DeyeWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDisabled(ctx: Context) {
-        // Keep checking in the background if power notifications are on.
-        if (!Updater.prefs(ctx).getBoolean("notifyEnabled", true)) Updater.cancel(ctx)
+        // Keep checking in the background if power notifications are on or other widgets remain.
+        if (!Updater.prefs(ctx).getBoolean("notifyEnabled", true) && !Updater.hasAnyWidget(ctx)) Updater.cancel(ctx)
     }
 
     override fun onReceive(ctx: Context, intent: Intent) {
@@ -32,6 +33,18 @@ class DeyeWidgetProvider : AppWidgetProvider() {
         }
     }
 }
+
+/** Large widget: copy of the inverter screen. */
+class DeyeWidgetProvider : BaseWidgetProvider()
+
+/** 1x1: battery ring + grid pill. */
+class MiniWidgetProvider : BaseWidgetProvider()
+
+/** 2x1: grid + battery. */
+class Wide2WidgetProvider : BaseWidgetProvider()
+
+/** 3x1: grid + battery + solar + house. */
+class Wide3WidgetProvider : BaseWidgetProvider()
 
 class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {

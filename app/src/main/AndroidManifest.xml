@@ -24,13 +24,49 @@
         <receiver
             android:name=".DeyeWidgetProvider"
             android:exported="true"
-            android:label="Deye інвертор">
+            android:label="Deye великий (екран інвертора)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/deye_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".MiniWidgetProvider"
+            android:exported="true"
+            android:label="Deye міні 1×1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_mini" />
+        </receiver>
+
+        <receiver
+            android:name=".Wide2WidgetProvider"
+            android:exported="true"
+            android:label="Deye 2×1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_wide2" />
+        </receiver>
+
+        <receiver
+            android:name=".Wide3WidgetProvider"
+            android:exported="true"
+            android:label="Deye 3×1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_wide3" />
         </receiver>
     </application>
 </manifest>
