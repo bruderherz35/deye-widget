@@ -20,7 +20,8 @@ class DeyeWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDisabled(ctx: Context) {
-        Updater.cancel(ctx)
+        // Keep checking in the background if power notifications are on.
+        if (!Updater.prefs(ctx).getBoolean("notifyEnabled", true)) Updater.cancel(ctx)
     }
 
     override fun onReceive(ctx: Context, intent: Intent) {
@@ -35,9 +36,28 @@ class DeyeWidgetProvider : AppWidgetProvider() {
 class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val ctx = applicationContext
-        val s = Updater.fetch(ctx)
-        Updater.save(ctx, s)
-        Updater.pushToWidgets(ctx, s)
+        try {
+            val s = Updater.fetch(ctx)
+            Updater.save(ctx, s)
+            Updater.pushToWidgets(ctx, s)
+            if (s.error == null) checkGrid(ctx, s)
+        } finally {
+            Updater.scheduleNext(ctx)
+        }
         return Result.success()
+    }
+
+    /** Remembers the grid state and notifies when it changes. */
+    private fun checkGrid(ctx: Context, s: Snapshot) {
+        val off = s.offGrid ?: return
+        val pr = Updater.prefs(ctx)
+        val now = System.currentTimeMillis()
+        val prev = pr.getString("gridState", "")
+        val newState = if (off) "off" else "on"
+        if (prev == newState) return
+        val since = pr.getLong("gridSince", 0L)
+        pr.edit().putString("gridState", newState).putLong("gridSince", now).apply()
+        if (prev.isNullOrEmpty()) return  // first reading: just remember it
+        Notifier.gridChanged(ctx, off, s, if (since > 0) now - since else 0L)
     }
 }

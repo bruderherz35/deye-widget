@@ -55,6 +55,12 @@ object Updater {
             .build()
         WorkManager.getInstance(ctx)
             .enqueueUniquePeriodicWork("deye_periodic", ExistingPeriodicWorkPolicy.KEEP, req)
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            "deye_chain", ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<UpdateWorker>()
+                .setInitialDelay(intervalMin(ctx).toLong(), TimeUnit.MINUTES)
+                .setConstraints(netConstraints()).build()
+        )
     }
 
     fun refreshNow(ctx: Context) {
@@ -62,8 +68,22 @@ object Updater {
         WorkManager.getInstance(ctx).enqueueUniqueWork("deye_now", ExistingWorkPolicy.REPLACE, req)
     }
 
+    /** Check interval in minutes chosen in settings (5, 10 or 15). */
+    fun intervalMin(ctx: Context): Int = prefs(ctx).getInt("intervalMin", 5)
+
+    /** Next check after the chosen interval; WorkManager's own periodic minimum is 15 min. */
+    fun scheduleNext(ctx: Context) {
+        val req = OneTimeWorkRequestBuilder<UpdateWorker>()
+            .setInitialDelay(intervalMin(ctx).toLong(), TimeUnit.MINUTES)
+            .setConstraints(netConstraints())
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("deye_chain", ExistingWorkPolicy.REPLACE, req)
+    }
+
     fun cancel(ctx: Context) {
-        WorkManager.getInstance(ctx).cancelUniqueWork("deye_periodic")
+        val wm = WorkManager.getInstance(ctx)
+        wm.cancelUniqueWork("deye_periodic")
+        wm.cancelUniqueWork("deye_chain")
     }
 
     /** Blocking: fetches fresh data from Deye Cloud. Never throws. */

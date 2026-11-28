@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -31,6 +32,7 @@ object WidgetRenderer {
     private val LINE = Color.rgb(40, 55, 80)
 
     private const val MAX_W = 12000.0
+    private val DAYS = arrayOf("Нд", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб")
 
     fun render(s: Snapshot, refreshing: Boolean = false): Bitmap {
         val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
@@ -49,8 +51,9 @@ object WidgetRenderer {
         val stale = s.hasData && s.dataTime > 0 && now - s.dataTime > 30 * 60 * 1000L
 
         // Header
-        text(c, SimpleDateFormat("MM/dd/yyyy HH:mm:ss", Locale.US).format(Date(t)), 450f, 104f, 44f, INK, Paint.Align.CENTER, true)
-        text(c, SimpleDateFormat("EEE", Locale.US).format(Date(t)), 790f, 104f, 44f, INK, Paint.Align.CENTER, true)
+        text(c, SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US).format(Date(t)), 450f, 104f, 44f, INK, Paint.Align.CENTER, true)
+        val dow = Calendar.getInstance().apply { timeInMillis = t }.get(Calendar.DAY_OF_WEEK)
+        text(c, DAYS[dow - 1], 790f, 104f, 44f, INK, Paint.Align.CENTER, true)
         gear(c, 905f, 90f)
 
         // Flow lines
@@ -69,7 +72,7 @@ object WidgetRenderer {
             arrow(c, 300f, 505f, -1); dot(c, 361f, 430f)
         }
         if (d && s.offGrid == true) {
-            text(c, "Off grid", 634f, 220f, 32f, RED, Paint.Align.CENTER, true)
+            text(c, "Без мережі", 618f, 220f, 28f, RED, Paint.Align.CENTER, true)
             val xp = stroke(RED, 7f)
             c.drawLine(620f, 286f, 648f, 314f, xp)
             c.drawLine(648f, 286f, 620f, 314f, xp)
@@ -85,7 +88,7 @@ object WidgetRenderer {
         // Inverter status
         val okColor = if (d && !stale) DGREEN else GREY
         c.drawCircle(500f, 372f, 64f, stroke(okColor, 9f))
-        text(c, if (d) "ON" else "--", 500f, 392f, 54f, okColor, Paint.Align.CENTER, true)
+        text(c, if (d) "ПРАЦЮЄ" else "--", 500f, 383f, if (d) 27f else 54f, okColor, Paint.Align.CENTER, true)
 
         // Gauges
         gauge(c, 191f, 244f, s.pv, d); solar(c, 191f, 244f)
@@ -167,7 +170,7 @@ object WidgetRenderer {
         text(c, "0", cx - 96f, cy + 118f, 36f, GREY, Paint.Align.CENTER, false)
         text(c, v, cx, cy + 118f, 46f, GREEN, Paint.Align.CENTER, true)
         text(c, "12.0", cx + 100f, cy + 118f, 36f, GREY, Paint.Align.CENTER, false)
-        text(c, "KW", cx, cy + 147f, 26f, GREY, Paint.Align.CENTER, true)
+        text(c, "кВт", cx, cy + 147f, 26f, GREY, Paint.Align.CENTER, true)
     }
 
     private fun gear(c: Canvas, cx: Float, cy: Float) {

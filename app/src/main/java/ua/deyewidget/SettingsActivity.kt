@@ -1,6 +1,16 @@
 package ua.deyewidget
 
+import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.graphics.Color
 import android.view.inputmethod.InputMethodManager
 import android.widget.CheckBox
@@ -131,6 +141,15 @@ class SettingsActivity : Activity() {
                     Updater.save(applicationContext, s)
                     if (s.error != null) throw ApiException("дані: ${s.error}")
                     log.append("✓ Дані отримано: батарея ${s.soc?.toInt() ?: "?"}%\n")
+                    when (s.offGrid) {
+                        null -> log.append("⚠ Стан мережі визначити не вдалося, сповіщення про світло можуть не працювати\n")
+                        true -> log.append("✓ Мережа: світла зараз немає\n")
+                        false -> log.append("✓ Мережа: світло є\n")
+                    }
+                    if (s.offGrid != null && pr.getString("gridState", "").isNullOrEmpty()) {
+                        pr.edit().putString("gridState", if (s.offGrid) "off" else "on")
+                            .putLong("gridSince", System.currentTimeMillis()).apply()
+                    }
                     ok = true
                     Updater.pushToWidgets(applicationContext, s)
                     Updater.schedulePeriodic(applicationContext)
@@ -155,11 +174,147 @@ class SettingsActivity : Activity() {
         root.addView(TextView(this).apply {
             textSize = 14f
             text = "Як додати: довго натисніть на порожньому місці головного екрана → Віджети → " +
-                "«Deye віджет». Торкніться віджета, щоб оновити. Самостійно він оновлюється " +
-                "кожні 15 хвилин (Deye Cloud отримує дані від інвертора приблизно раз на 5 хв)."
+                "«Deye віджет». Торкніться віджета, щоб оновити. Deye Cloud отримує дані від " +
+                "інвертора приблизно раз на 5 хв, тому сповіщення може прийти із запізненням до 10 хв."
         })
+
+        // ---------- power notifications ----------
+        root.addView(header("🔔 Сповіщення про світло"))
+        root.addView(CheckBox(this).apply {
+            text = "Повідомляти, коли світло зникає і з'являється"
+            isChecked = pr.getBoolean("notifyEnabled", true)
+            setOnCheckedChangeListener { _, on ->
+                pr.edit().putBoolean("notifyEnabled", on).apply()
+                if (on) askNotifyPermission()
+            }
+        })
+        root.addView(soundRow("Коли світло зникає (сумна мелодія)", "soundOff", Sounds.SAD, REQ_OFF))
+        root.addView(soundRow("Коли світло з'являється (весела мелодія)", "soundOn", Sounds.HAPPY, REQ_ON))
+        root.addView(CheckBox(this).apply {
+            text = "Грати мелодію навіть у беззвучному режимі (як будильник)"
+            isChecked = pr.getBoolean("soundLoud", false)
+            setOnCheckedChangeListener { _, on -> pr.edit().putBoolean("soundLoud", on).apply() }
+        })
+
+        root.addView(label("Як часто перевіряти"))
+        val group = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        for (m in intArrayOf(5, 10, 15)) {
+            group.addView(RadioButton(this).apply {
+                id = 1000 + m
+                text = "$m хв   "
+                isChecked = Updater.intervalMin(this@SettingsActivity) == m
+            })
+        }
+        group.setOnCheckedChangeListener { _, checkedId ->
+            pr.edit().putInt("intervalMin", checkedId - 1000).apply()
+            Updater.scheduleNext(applicationContext)
+        }
+        root.addView(group)
+
+        root.addView(Button(this).apply {
+            text = "Перевірити: показати тестові сповіщення"
+            setOnClickListener {
+                askNotifyPermission()
+                val ctx = applicationContext
+                Thread {
+                    val s = Updater.cached(ctx)
+                    Notifier.gridChanged(ctx, true, s, 0L)
+                    Thread.sleep(1500)
+                    Notifier.gridChanged(ctx, false, s, 0L)
+                }.start()
+            }
+        })
+        if (pr.getBoolean("notifyEnabled", true)) askNotifyPermission()
 
         scroll.addView(root)
         setContentView(scroll)
+    }
+
+    private val soundButtons = HashMap<String, Button>()
+
+    private fun px(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun header(t: String) = TextView(this).apply {
+        text = t; textSize = 18f; setTypeface(typeface, Typeface.BOLD)
+        setPadding(0, px(28), 0, px(4))
+    }
+
+    private fun label(t: String) = TextView(this).apply {
+        text = t; textSize = 14f; setPadding(0, px(14), 0, 0)
+    }
+
+    private fun soundRow(title: String, prefKey: String, choices: List<Sounds.Choice>, req: Int): LinearLayout {
+        val pr = Updater.prefs(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(label(title))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val pick = Button(this).apply {
+            isAllCaps = false
+            text = "🎵 " + Sounds.title(this@SettingsActivity, pr.getString(prefKey, choices[0].key)!!)
+        }
+        soundButtons[prefKey] = pick
+        pick.setOnClickListener {
+            val items = choices.map { it.title } + listOf("Мелодія з телефону…", "Без звуку")
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(items.toTypedArray()) { _, which ->
+                    when {
+                        which < choices.size -> {
+                            setSound(prefKey, choices[which].key)
+                            Sounds.play(this, choices[which].key, false, block = false)
+                        }
+                        which == choices.size -> {
+                            val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, title)
+                                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            try { startActivityForResult(i, req) } catch (_: Exception) { }
+                        }
+                        else -> setSound(prefKey, Sounds.NONE)
+                    }
+                }
+                .show()
+        }
+        val play = Button(this).apply {
+            text = "▶"
+            setOnClickListener {
+                Sounds.play(this@SettingsActivity, pr.getString(prefKey, choices[0].key)!!,
+                    pr.getBoolean("soundLoud", false), block = false)
+            }
+        }
+        row.addView(pick, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(play, LinearLayout.LayoutParams(px(64), ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(row)
+        return col
+    }
+
+    private fun setSound(prefKey: String, key: String) {
+        Updater.prefs(this).edit().putString(prefKey, key).apply()
+        soundButtons[prefKey]?.text = "🎵 " + Sounds.title(this, key)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        @Suppress("DEPRECATION")
+        val uri: Uri = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) ?: return
+        when (requestCode) {
+            REQ_OFF -> setSound("soundOff", "uri:$uri")
+            REQ_ON -> setSound("soundOn", "uri:$uri")
+        }
+    }
+
+    private fun askNotifyPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
+    }
+
+    companion object {
+        private const val REQ_OFF = 21
+        private const val REQ_ON = 22
     }
 }
