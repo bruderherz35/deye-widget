@@ -11,8 +11,8 @@ android {
         applicationId = "ua.deyewidget"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 20
+        versionName = "2.0"
     }
 
     signingConfigs {
